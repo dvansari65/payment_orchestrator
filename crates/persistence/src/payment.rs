@@ -1,121 +1,16 @@
 use std::collections::HashMap;
 
-use crate::db::DbPool;
+use crate::{
+    db::DbPool,
+    state::{
+        CancelPaymemt, CaptureError, New, NewPayment, PaymentListFilter, PaymentPage, PaymentRow,
+        RefundError, RefundRow, RefundablePayment, ResourceType,
+    },
+};
 use common::state::PaymentStatus;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
-
-pub struct NewPayment<'a> {
-    pub merchant_id: Uuid,
-    pub idemp_key: &'a str,
-    pub amount: i64,
-    pub metadata: Option<&'a HashMap<String, String>>,
-    pub description: Option<&'a str>,
-    pub currency: &'a str,
-    pub request_hash: &'a str,
-}
-#[derive(Debug, sqlx::FromRow)]
-pub struct PaymentRow {
-    pub id: Uuid,
-    pub amount: i64,
-    pub currency: String,
-    pub status: String,
-    pub merchant_id: Uuid,
-    pub metadata: Option<Json<HashMap<String, String>>>,
-    pub description: Option<String>,
-    pub gateway_provider: String,
-    pub authorized_amount: i64,
-    pub captured_amount: i64,
-    pub refunded_amount: i64,
-    pub created_at: OffsetDateTime,
-    pub updated_at: OffsetDateTime,
-    pub expires_at: OffsetDateTime,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum CaptureError {
-    #[error("payment not found!")]
-    NotFound,
-    #[error("payment is {0}; only authorized payment can be captured!")]
-    InvalidStatus(String),
-    #[error(transparent)]
-    Database(#[from] sqlx::Error),
-    #[error("Invalid amount!")]
-    InvalidAmount,
-    #[error("request hash not matched!")]
-    InvalidRequestHash,
-}
-#[derive(Debug, thiserror::Error)]
-pub enum RefundError {
-    #[error("Payment not found!")]
-    NotFound,
-    #[error("payment is {0}; only captured amount can be refundable!")]
-    NotRefundable(String),
-    #[error("request hash not matched!")]
-    InvalidRequestHash,
-    #[error("already refunded!")]
-    AlreadyRefunded,
-    #[error(transparent)]
-    Database(#[from] sqlx::Error),
-    #[error("Already in Progress!")]
-    AlreadyInProgress,
-    #[error("Invalid amount!")]
-    InvalidAmount,
-    #[error("Zero amount left in your account!")]
-    NothingToRefund,
-    #[error("refund of {requested} exceeds the refundable balance of {available}")]
-    ExceedsRefundable { requested: i64, available: i64 },
-}
-
-pub struct New<'a> {
-    pub payment_id: Uuid,
-    pub reason: Option<&'a str>,
-    pub merchant_id: Uuid,
-    pub idemp_key: &'a str,
-    pub amount: Option<i64>,
-    pub request_hash: &'a str,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-pub struct RefundRow {
-    pub id: Uuid,
-    pub payment_id: Uuid,
-    pub amount: i64,
-    pub status: String,
-    pub reason: Option<String>,
-    pub created_at: OffsetDateTime,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-pub struct RefundablePayment {
-    pub id: Uuid,
-    pub status: String,
-    pub captured_amount: i64,
-    pub refunded_amount: i64,
-}
-/// Filters for one page. Every field except `limit` is optional:
-/// `None` means "don't filter on this".
-pub struct PaymentListFilter<'a> {
-    pub cursor: Option<Uuid>,
-    pub limit: i64,
-    pub status: Option<&'a str>,
-    pub created_gte: Option<OffsetDateTime>,
-    pub created_lt: Option<OffsetDateTime>,
-}
-
-pub struct PaymentPage {
-    pub rows: Vec<PaymentRow>,
-    pub has_more: bool,
-}
-
-pub struct CancelPaymemt<'a> {
-    pub payment_id:Uuid,
-    pub request_hash:&'a str,
-    pub idemp_key:&'a str,
-    pub merchant_id:Uuid,
-    pub resource_id:Uuid
-}
 
 pub async fn insert_payment(pool: &DbPool, new: NewPayment<'_>) -> Result<PaymentRow, sqlx::Error> {
     let payment_id = Uuid::now_v7();
@@ -125,9 +20,9 @@ pub async fn insert_payment(pool: &DbPool, new: NewPayment<'_>) -> Result<Paymen
     let payment = sqlx::query_as::<_,PaymentRow>(
         r#"
             INSERT INTO payments
-                ( id , amount , currency , status , merchant_id, metadata , description , expired_at)
+                ( id , amount , currency , status , merchant_id, metadata , description , expires_at)
             VALUES
-                ( $1 , $2 , $3 , "initiated" , $4 , $5 , $6 , now() + interval '30 minutes')
+                ( $1 , $2 , $3 , 'initiated' , $4 , $5 , $6 , now() + interval '30 minutes')
             RETURNING 
                 id, merchant_id, amount, currency, status,
                 authorized_amount, captured_amount, refunded_amount,
@@ -146,9 +41,9 @@ pub async fn insert_payment(pool: &DbPool, new: NewPayment<'_>) -> Result<Paymen
     sqlx::query(
         r#"
         INSERT INTO idempotency_keys
-            ( id , merchant_id , idemp_key , request_hash , payment_id , expired_at )
+            (  merchant_id , idemp_key , request_hash , payment_id , expired_at )
         VALUES 
-            ($1 , $2 , $3 , $4 , $5 ,now() + interval '24 hours')
+            ( $1 , $2 , $3 , $4 ,now() + interval '24 hours')
         "#,
     )
     .bind(Uuid::now_v7())
@@ -223,6 +118,7 @@ pub async fn list_payments(
     .bind(filter_params.limit + 1)
     .fetch_all(pool)
     .await?;
+
     let has_more = payment_list.len() as i64 > filter_params.limit;
     payment_list.truncate(filter_params.limit as usize);
     Ok(PaymentPage {
@@ -281,42 +177,56 @@ pub async fn find_authorized_payment_to_capture(
 
 pub async fn cancel_payment(
     pool: &DbPool,
-    cancel_payment_input:CancelPaymemt<'_>,
+    cancel_payment_input: CancelPaymemt<'_>,
 ) -> Result<(), CaptureError> {
     let mut tx = pool.begin().await?;
-    let claimed : Option<Uuid>  = sqlx::query_scalar(
+    let claimed: Option<Uuid> = sqlx::query_scalar(
         r#"
             INSERT INTO idempotency_keys (
                 merchant_id , idemp_key ,request_hash,resource_type , resource_id , expires_at 
             )
-            VALUES ( $1 , $2 , $3 , "cancel" , $4 , now + interval '24 hours' )
+            VALUES ( $1 , $2 , $3 , 'cancel' , $4 , now() + interval '24 hours' )
             ON CONFLICT  ( merchant_id , idemp_key ) DO NOTHING
             RETURNING resource_id
-        "#
+        "#,
     )
     .bind(cancel_payment_input.merchant_id)
     .bind(cancel_payment_input.idemp_key)
     .bind(cancel_payment_input.request_hash)
-    .bind(cancel_payment_input.resource_id)
+    .bind(cancel_payment_input.payment_id)
     .fetch_optional(&mut *tx)
     .await?;
 
     if claimed.is_none() {
-        let request_hash: String  = sqlx::query_scalar(
-            r#"
-                SELECT request_hash  FROM idempotency_keys
+        let (request_hash, resource_type, expires_at): (String, String, OffsetDateTime) =
+            sqlx::query_as(
+                r#"
+                SELECT request_hash, resource_type , expires_at  FROM idempotency_keys
                 WHERE merchant_id = $1 AND idemp_key = $2
-            "#
-        )
-        .bind(cancel_payment_input.merchant_id)
-        .bind(cancel_payment_input.idemp_key)
-        .fetch_one(&mut *tx)
-        .await?;
-    
+            "#,
+            )
+            .bind(cancel_payment_input.merchant_id)
+            .bind(cancel_payment_input.idemp_key)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(CaptureError::NotFound)?;
+
         if request_hash != cancel_payment_input.request_hash {
             return Err(CaptureError::InvalidRequestHash);
         }
-       return Ok(())
+        let resource_type = ResourceType::try_from(resource_type)?;
+
+        if resource_type != ResourceType::Cancel {
+            return Err(CaptureError::InvalidStatus(ResourceType::to_string(
+                &resource_type,
+            )));
+        }
+        let current_time = OffsetDateTime::now_utc();
+
+        if expires_at < current_time {
+            return Err(CaptureError::IdempotencyKeyExpired);
+        }
+        return Ok(());
     }
     let payment_row = sqlx::query_as::<_, PaymentRow>(
         r#"
@@ -325,6 +235,7 @@ pub async fn cancel_payment(
                description, metadata, expires_at, created_at
             FROM payments
             WHERE id = $1 AND merchant_id = $2
+            FOR UPDATE
         "#,
     )
     .bind(cancel_payment_input.payment_id)
@@ -335,13 +246,13 @@ pub async fn cancel_payment(
 
     // cross check that we are performing right action by checking only settled and authorized status
     // Is it feasible to cancel payment when status is other than  authorized and settled
-    if payment_row.status == PaymentStatus::Captured.as_str() || payment_row.status == PaymentStatus::Settled.as_str() {
+    if payment_row.status != PaymentStatus::Authorized.as_str() {
         return Err(CaptureError::InvalidStatus(payment_row.status));
     }
     sqlx::query(
         r#"
             INSERT INTO outbox ( id , payment_id, action )
-            VALUES ($1 , $2 , "cancel" )
+            VALUES ($1 , $2 , 'void' )
         "#,
     )
     .bind(Uuid::now_v7())
@@ -392,7 +303,7 @@ pub async fn queue_refund(new: &New<'_>, pool: &DbPool) -> Result<RefundRow, Ref
         .bind(new.merchant_id)
         .fetch_one(&mut *tx)
         .await?;
-
+        
         if request_hash != new.request_hash {
             return Err(RefundError::InvalidRequestHash);
         }

@@ -4,7 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::state::ParseEnumError;
-use persistence::payment::RefundError;
+use persistence::state::{CaptureError, RefundError};
 use serde_json::json;
 
 /// The one error type every handler returns.
@@ -87,5 +87,18 @@ impl From<RefundError> for ApiError {
 impl From<ParseEnumError> for ApiError {
     fn from(value: ParseEnumError) -> Self {
         ApiError::Internal(value.to_string())
+    }
+}
+
+impl From<CaptureError> for ApiError {
+    fn from(value: CaptureError) -> Self {
+        match value {
+            CaptureError::Database(e) => ApiError::Database(e),
+            CaptureError::IdempotencyKeyExpired => ApiError::Internal(value.to_string()),
+            CaptureError::InvalidAmount => ApiError::BadRequest(value.to_string()),
+            CaptureError::InvalidRequestHash => ApiError::Unauthorized,
+            CaptureError::InvalidStatus(status) => ApiError::Conflict(status),
+            CaptureError::NotFound => ApiError::NotFound
+        }
     }
 }
