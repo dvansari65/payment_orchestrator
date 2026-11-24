@@ -11,11 +11,13 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    auth::AuthMerchant, error::ApiError, helpers::{hash_cancel_request, hash_refund_request, read_idemp_key}, pagination::decode_cursor, payments::dto::{
+    auth::AuthMerchant, error::ApiError, helpers::{hash_cancel_request, hash_refund_request, read_idemp_key}, pagination::decode_cursor, payments::{dto::{
         CreatePaymentRequest, CreateRefundRequest, ListPaymentsQuery, PaymentListResponse,
         PaymentResponse, RefundResponse,
-    }, state::AppState,
+    }, helper::validate_amount}, state::AppState,
 };
+
+
 
 pub async fn create_payment(
     merchant: AuthMerchant,
@@ -23,12 +25,14 @@ pub async fn create_payment(
     header: HeaderMap,
     Json(body): Json<CreatePaymentRequest>,
 ) -> Result<(StatusCode, Json<PaymentResponse>), ApiError> {
+    validate_amount(&body.amount)?;
     let idemp_key = read_idemp_key(&header)?;
     let pool = state.db;
     let bytes =
         serde_json::to_vec(&body).map_err(|_| ApiError::BadRequest("Invalid body!".into()))?;
     let request_hash = hex::encode(Sha256::digest(&bytes));
 
+    // TODO : add amount limit check on different currencies for different payment provider
     let inputs = NewPayment {
         merchant_id: merchant.id,
         idemp_key: idemp_key.as_ref(),
@@ -118,4 +122,15 @@ pub async fn cancel_payment_handler(
     };
     cancel_payment(&state.db, inputs).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_invalid_currency(){
+        
+    }
+
 }

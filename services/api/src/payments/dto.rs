@@ -122,4 +122,3 @@ impl TryFrom<RefundRow> for RefundResponse {
         })
     }
 }
-
