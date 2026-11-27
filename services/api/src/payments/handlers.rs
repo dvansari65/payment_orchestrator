@@ -123,14 +123,3 @@ pub async fn cancel_payment_handler(
     cancel_payment(&state.db, inputs).await?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn check_invalid_currency(){
-        
-    }
-
-}
