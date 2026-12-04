@@ -4,7 +4,7 @@ use std::{collections::HashMap, str::FromStr};
 
 use axum::response::Result;
 use common::state::{Currency, PaymentStatus, RefundStatus};
-use persistence::state::{CaptureError, PaymentPage, PaymentRow, RefundRow};
+use persistence::state::{PaymentPage, PaymentRow, RefundRow};
 use serde::{Deserialize, Serialize};
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;

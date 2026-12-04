@@ -2,7 +2,7 @@ use axum::http::HeaderMap;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{auth::AuthMerchant, error::ApiError, payments::dto::CreateRefundRequest};
+use crate::{error::ApiError, payments::dto::CreateRefundRequest};
 
 pub fn hash_refund_request(
     payment_id: Uuid,

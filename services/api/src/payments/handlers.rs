@@ -31,14 +31,14 @@ pub async fn create_payment(
     header: HeaderMap,
     Json(body): Json<CreatePaymentRequest>,
 ) -> Result<(StatusCode, Json<PaymentResponse>), ApiError> {
-    validate_amount(&body.amount)?;
+    let amount = body.amount;
+    validate_amount(&(amount as i32),&body.currency)?;
     let idemp_key = read_idemp_key(&header)?;
     let pool = state.db;
     let bytes =
         serde_json::to_vec(&body).map_err(|_| ApiError::BadRequest("Invalid body!".into()))?;
     let request_hash = hex::encode(Sha256::digest(&bytes));
 
-    // TODO : add amount limit check on different currencies for different payment provider
     let inputs = NewPayment {
         merchant_id: merchant.id,
         idemp_key: idemp_key.as_ref(),
