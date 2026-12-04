@@ -15,6 +15,9 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/payments/{id}", get(handlers::get_payment))
         .route("/payments/{id}/refund", post(handlers::create_refund))
-        .route("/payments/{id}/cancel", post(handlers::cancel_payment_handler))
+        .route(
+            "/payments/{id}/cancel",
+            post(handlers::cancel_payment_handler),
+        )
         .route("/payments/lists", post(handlers::get_payment_list))
 }

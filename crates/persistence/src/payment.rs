@@ -303,7 +303,7 @@ pub async fn queue_refund(new: &New<'_>, pool: &DbPool) -> Result<RefundRow, Ref
         .bind(new.merchant_id)
         .fetch_one(&mut *tx)
         .await?;
-        
+
         if request_hash != new.request_hash {
             return Err(RefundError::InvalidRequestHash);
         }

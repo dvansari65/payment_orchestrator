@@ -30,11 +30,11 @@ pub fn read_idemp_key(header: &HeaderMap) -> Result<String, ApiError> {
 }
 
 pub fn hash_cancel_request(
-    payment_id:&Uuid,
-    idemp_key:&String,
-    merchant_id:&Uuid
-)->Result<String,ApiError> {
-    let bytes = serde_json::to_vec(&("cancel",payment_id,idemp_key,merchant_id))
-    .map_err(|e|ApiError::Internal(e.to_string()))?;
+    payment_id: &Uuid,
+    idemp_key: &String,
+    merchant_id: &Uuid,
+) -> Result<String, ApiError> {
+    let bytes = serde_json::to_vec(&("cancel", payment_id, idemp_key, merchant_id))
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(hex::encode(Sha256::digest(bytes)))
 }

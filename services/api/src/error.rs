@@ -98,7 +98,7 @@ impl From<CaptureError> for ApiError {
             CaptureError::InvalidAmount => ApiError::BadRequest(value.to_string()),
             CaptureError::InvalidRequestHash => ApiError::Unauthorized,
             CaptureError::InvalidStatus(status) => ApiError::Conflict(status),
-            CaptureError::NotFound => ApiError::NotFound
+            CaptureError::NotFound => ApiError::NotFound,
         }
     }
 }
