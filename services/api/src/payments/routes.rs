@@ -10,14 +10,14 @@ use crate::{payments::handlers, state::AppState};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
-            "/payments",
+            "/",
             get(handlers::get_payment_list).post(handlers::create_payment),
         )
-        .route("/payments/{id}", get(handlers::get_payment))
-        .route("/payments/{id}/refund", post(handlers::create_refund))
+        .route("/{id}", get(handlers::get_payment))
+        .route("/{id}/refund", post(handlers::create_refund))
         .route(
-            "/payments/{id}/cancel",
+            "/{id}/cancel",
             post(handlers::cancel_payment_handler),
         )
-        .route("/payments/lists", post(handlers::get_payment_list))
+        .route("/lists", post(handlers::get_payment_list))
 }
