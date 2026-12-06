@@ -1,0 +1,103 @@
+use api::{error::ApiError, router::create_router, state::AppState};
+use persistence::db::connect_db;
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection, PgPool};
+use tokio::net::TcpListener;
+use uuid::Uuid;
+
+pub struct TestApp {
+    pub base_url: String,
+    pub db: PgPool,
+    pub client: reqwest::Client,
+    pub merchant_api_key: Option<String>,
+}
+
+impl TestApp {
+    pub async fn spawn() -> Self {
+        dotenv::dotenv().ok();
+        let base = std::env::var("DATABASE_URL").expect(
+            "TEST_DB_BASE_URL must be set in .env, e.g. postgres://user:pass@localhost:5432",
+        );
+        let db_name = format!("test_{}", Uuid::new_v4().simple());
+
+        // 1. brand-new database for this test
+        let mut admin = PgConnection::connect(&format!("{base}/postgres"))
+            .await
+            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            r#"CREATE DATABASE "{db_name}""#
+        )))
+        .execute(&mut admin)
+        .await
+        .unwrap();
+
+        // 2. connect and run your real migrations
+        let db = connect_db(&format!("{base}/{db_name}")).await.unwrap();
+        sqlx::migrate!("../../crates/persistence/migrations")
+            .run(&db)
+            .await
+            .unwrap();
+
+        // 3. serve the real router on a random free port
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let merchant_id = Uuid::now_v7();
+        let merchant_api_key = format!("test_key_{}", Uuid::new_v4().simple());
+        let key_hash = hex::encode(Sha256::digest(merchant_api_key.as_bytes()));
+
+        // only if api_keys.merchant_id has a foreign key to a merchants table:
+        sqlx::query("INSERT INTO merchants (id, name) VALUES ($1, 'Test Merchant')")
+            .bind(merchant_id)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        sqlx::query("INSERT INTO api_keys (id,merchant_id, key_hash,key_prefix) VALUES ($1, $2,$3,$4)")
+            .bind(Uuid::now_v7())
+            .bind(merchant_id)
+            .bind(&key_hash)
+            .bind(&merchant_api_key[..8])
+            .execute(&db)
+            .await
+            .unwrap();
+        let app = create_router(AppState::new(db.clone()));
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        Self {
+            base_url: format!("http://127.0.0.1:{port}"),
+            db,
+            client: reqwest::Client::new(),
+            merchant_api_key:Some(merchant_api_key),
+        }
+    }
+
+    pub async fn post_payment(
+        &self,
+        idemp_key:Option<&str>,
+        body: &serde_json::Value,
+    ) -> reqwest::Response {
+        println!("body:{:?}", body);
+        println!("base url:{:?}", self.base_url);
+        let mut req = self
+            .client
+            .post(format!("{}/api/v1/payments", self.base_url))
+            .json(body);
+        if let Some(api_key) = &self.merchant_api_key {
+            req = req.bearer_auth(api_key)
+        }
+        if let Some(k) = idemp_key {
+            req = req.header("Idempotency-Key", k);
+        }
+    
+        req.send().await.unwrap()
+    }
+
+    pub async fn payment_count(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM payments")
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+}

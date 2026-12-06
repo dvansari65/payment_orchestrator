@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use crate::{
     db::DbPool,
     state::{
@@ -12,15 +10,78 @@ use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-pub async fn insert_payment(pool: &DbPool, new: NewPayment<'_>) -> Result<PaymentRow, sqlx::Error> {
+pub async fn insert_payment(
+    pool: &DbPool,
+    new: NewPayment<'_>,
+) -> Result<PaymentRow, CaptureError> {
     let payment_id = Uuid::now_v7();
     // why we are not inserting row in payment_attempts
     let mut tx = pool.begin().await?;
+    let claimed: Option<Uuid> = sqlx::query_scalar(
+        r#"
+        INSERT INTO idempotency_keys
+            (  merchant_id , idemp_key , request_hash , payment_id ,resource_id, expired_at,resource_type )
+        VALUES 
+            ( $1 , $2 , $3 , $4 ,$5 ,now() + interval '24 hours','payment' )
+        ON CONFLICT ( merchant_id , idemp_key ) DO NOTHING
+        RETURNING resource_id
+        "#,
+    )
+    .bind(Uuid::now_v7())
+    .bind(new.merchant_id)
+    .bind(new.idemp_key)
+    .bind(new.request_hash)
+    .bind(payment_id)
+    .bind(payment_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if !claimed.is_none() {
+        let (request_hash, resource_type, expires_at): (String, String, OffsetDateTime) =
+            sqlx::query_as(
+                r#"
+                SELECT request_hash, resource_type , expires_at  FROM idempotency_keys
+                WHERE merchant_id = $1 AND idemp_key = $2
+            "#,
+            )
+            .bind(new.merchant_id)
+            .bind(new.idemp_key)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(CaptureError::NotFound)?;
+
+        if request_hash != new.request_hash {
+            return Err(CaptureError::InvalidRequestHash);
+        }
+        let current_time = OffsetDateTime::now_utc();
+        // NOTE: work on this tomorrow it has bug , you have to handle carefully if idemp key expired
+        if expires_at <= current_time {
+            return Err(CaptureError::IdempotencyKeyExpired);
+        }
+
+        let resource_type = ResourceType::try_from(resource_type)?;
+
+        if resource_type != ResourceType::Payment {
+            return Err(CaptureError::BadRequest {
+                e: "Invalid resource type".to_string(),
+            });
+        }
+        let payment: PaymentRow = sqlx::query_as::<_,PaymentRow>(
+            r#"
+                SELECT (id , amount , currency , status , merchant_id, metadata , description , expires_at)
+                FROM payments
+                WHERE id = $1
+            "#
+        )
+        .bind(claimed)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Ok(payment)
+    }
 
     let payment = sqlx::query_as::<_,PaymentRow>(
         r#"
             INSERT INTO payments
-                ( id , amount , currency , status , merchant_id, metadata , description , expires_at)
+                ( id , amount , currency , status , merchant_id, metadata , description , expires_at )
             VALUES
                 ( $1 , $2 , $3 , 'initiated' , $4 , $5 , $6 , now() + interval '30 minutes')
             RETURNING 
@@ -35,22 +96,6 @@ pub async fn insert_payment(pool: &DbPool, new: NewPayment<'_>) -> Result<Paymen
     .bind(new.merchant_id)
     .bind(new.metadata.map(Json))
     .bind(new.description)
-    .fetch_one(&mut *tx)
-    .await?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO idempotency_keys
-            (  merchant_id , idemp_key , request_hash , payment_id , expired_at )
-        VALUES 
-            ( $1 , $2 , $3 , $4 ,now() + interval '24 hours')
-        "#,
-    )
-    .bind(Uuid::now_v7())
-    .bind(new.merchant_id)
-    .bind(new.idemp_key)
-    .bind(new.request_hash)
-    .bind(payment_id)
     .fetch_one(&mut *tx)
     .await?;
 

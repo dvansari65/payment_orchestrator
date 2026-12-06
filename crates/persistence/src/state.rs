@@ -45,6 +45,8 @@ pub enum CaptureError {
     InvalidRequestHash,
     #[error("Idempotency key expired!")]
     IdempotencyKeyExpired,
+    #[error("Bad Request {e}")]
+    BadRequest { e:String},
 }
 #[derive(Debug, thiserror::Error)]
 pub enum RefundError {

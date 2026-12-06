@@ -32,7 +32,7 @@ CREATE TABLE api_keys (
 
 -- ============ payments ============
 CREATE TABLE payments (
-    id                 UUID PRIMARY KEY,
+    id                 UUID PRIMARY KEY,  -- resource id is acting like payment id , resource shows the uniqueness of the payment
     merchant_id        UUID NOT NULL REFERENCES merchants(id),
     amount             BIGINT NOT NULL CHECK (amount > 0),
     currency           TEXT NOT NULL CHECK (char_length(currency) = 3),

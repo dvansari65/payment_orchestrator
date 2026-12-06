@@ -99,6 +99,7 @@ impl From<CaptureError> for ApiError {
             CaptureError::InvalidRequestHash => ApiError::Unauthorized,
             CaptureError::InvalidStatus(status) => ApiError::Conflict(status),
             CaptureError::NotFound => ApiError::NotFound,
+            CaptureError::BadRequest { e } => ApiError::BadRequest(e)
         }
     }
 }
