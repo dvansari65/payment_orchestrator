@@ -29,6 +29,7 @@ pub async fn create_payment(
     merchant: AuthMerchant,
     State(state): State<AppState>,
     header: HeaderMap,
+    // TODO: limit the size of body 
     Json(body): Json<CreatePaymentRequest>,
 ) -> Result<(StatusCode, Json<PaymentResponse>), ApiError> {
     let amount = body.amount;

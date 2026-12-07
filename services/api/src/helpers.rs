@@ -15,7 +15,7 @@ pub fn hash_refund_request(
 
 pub fn read_idemp_key(header: &HeaderMap) -> Result<String, ApiError> {
     let value = header
-        .get("idemp_key")
+        .get("idempotency-key")
         .ok_or_else(|| ApiError::BadRequest("Idempotency header is required!".into()))?;
     let key = value
         .to_str()

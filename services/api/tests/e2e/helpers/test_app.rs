@@ -9,13 +9,14 @@ pub struct TestApp {
     pub base_url: String,
     pub db: PgPool,
     pub client: reqwest::Client,
-    pub merchant_api_key: Option<String>,
+    pub merchant_id:Uuid,
+    pub merchant_api_key: String,
 }
 
 impl TestApp {
     pub async fn spawn() -> Self {
         dotenv::dotenv().ok();
-        let base = std::env::var("DATABASE_URL").expect(
+        let base = std::env::var("TEST_DB_BASE_URL").expect(
             "TEST_DB_BASE_URL must be set in .env, e.g. postgres://user:pass@localhost:5432",
         );
         let db_name = format!("test_{}", Uuid::new_v4().simple());
@@ -24,6 +25,7 @@ impl TestApp {
         let mut admin = PgConnection::connect(&format!("{base}/postgres"))
             .await
             .unwrap();
+
         sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"CREATE DATABASE "{db_name}""#
         )))
@@ -60,6 +62,7 @@ impl TestApp {
             .execute(&db)
             .await
             .unwrap();
+        
         let app = create_router(AppState::new(db.clone()));
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
@@ -69,28 +72,28 @@ impl TestApp {
             base_url: format!("http://127.0.0.1:{port}"),
             db,
             client: reqwest::Client::new(),
-            merchant_api_key:Some(merchant_api_key),
+            merchant_id,
+            merchant_api_key:merchant_api_key,
         }
     }
 
     pub async fn post_payment(
         &self,
-        idemp_key:Option<&str>,
+        api_key: Option<&str>,
+        idemp_key: Option<&str>,
         body: &serde_json::Value,
     ) -> reqwest::Response {
-        println!("body:{:?}", body);
-        println!("base url:{:?}", self.base_url);
         let mut req = self
             .client
             .post(format!("{}/api/v1/payments", self.base_url))
             .json(body);
-        if let Some(api_key) = &self.merchant_api_key {
-            req = req.bearer_auth(api_key)
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key);
         }
         if let Some(k) = idemp_key {
             req = req.header("Idempotency-Key", k);
         }
-    
+
         req.send().await.unwrap()
     }
 

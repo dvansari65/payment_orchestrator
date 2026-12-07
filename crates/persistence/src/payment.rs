@@ -17,37 +17,41 @@ pub async fn insert_payment(
     let payment_id = Uuid::now_v7();
     // why we are not inserting row in payment_attempts
     let mut tx = pool.begin().await?;
-    let claimed: Option<Uuid> = sqlx::query_scalar(
+    let new_claim: Option<Uuid> = sqlx::query_scalar(
         r#"
         INSERT INTO idempotency_keys
-            (  merchant_id , idemp_key , request_hash , payment_id ,resource_id, expired_at,resource_type )
+            (  merchant_id , idemp_key , request_hash ,resource_id, expires_at,resource_type )
         VALUES 
-            ( $1 , $2 , $3 , $4 ,$5 ,now() + interval '24 hours','payment' )
+            ( $1 , $2 , $3 , $4  ,now() + interval '24 hours','payment' )
         ON CONFLICT ( merchant_id , idemp_key ) DO NOTHING
         RETURNING resource_id
         "#,
     )
-    .bind(Uuid::now_v7())
     .bind(new.merchant_id)
     .bind(new.idemp_key)
     .bind(new.request_hash)
     .bind(payment_id)
-    .bind(payment_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if !claimed.is_none() {
-        let (request_hash, resource_type, expires_at): (String, String, OffsetDateTime) =
-            sqlx::query_as(
-                r#"
-                SELECT request_hash, resource_type , expires_at  FROM idempotency_keys
+
+    let Some(payment_id) = new_claim else {
+        let (request_hash, resource_type, resource_id, expires_at): (
+            String,
+            String,
+            Uuid,
+            OffsetDateTime,
+        ) = sqlx::query_as(
+            r#"
+                SELECT request_hash, resource_type, resource_id, expires_at
+                FROM idempotency_keys
                 WHERE merchant_id = $1 AND idemp_key = $2
             "#,
-            )
-            .bind(new.merchant_id)
-            .bind(new.idemp_key)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(CaptureError::NotFound)?;
+        )
+        .bind(new.merchant_id)
+        .bind(new.idemp_key)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(CaptureError::NotFound)?;
 
         if request_hash != new.request_hash {
             return Err(CaptureError::InvalidRequestHash);
@@ -65,18 +69,26 @@ pub async fn insert_payment(
                 e: "Invalid resource type".to_string(),
             });
         }
-        let payment: PaymentRow = sqlx::query_as::<_,PaymentRow>(
+
+        let payment: PaymentRow = sqlx::query_as::<_, PaymentRow>(
             r#"
-                SELECT (id , amount , currency , status , merchant_id, metadata , description , expires_at)
+                SELECT
+                    id, merchant_id, amount, currency, status::text AS status,
+                    provider::text AS provider,
+                    authorized_amount, captured_amount, refunded_amount,
+                    description, metadata, expires_at, created_at, updated_at
                 FROM payments
-                WHERE id = $1
-            "#
+                WHERE id = $1 AND merchant_id = $2
+            "#,
         )
-        .bind(claimed)
-        .fetch_one(&mut *tx)
-        .await?;
-        return Ok(payment)
-    }
+        .bind(resource_id)
+        .bind(new.merchant_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(CaptureError::NotFound)?;
+
+        return Ok(payment);
+    };
 
     let payment = sqlx::query_as::<_,PaymentRow>(
         r#"
@@ -85,9 +97,10 @@ pub async fn insert_payment(
             VALUES
                 ( $1 , $2 , $3 , 'initiated' , $4 , $5 , $6 , now() + interval '30 minutes')
             RETURNING 
-                id, merchant_id, amount, currency, status,
+                id, merchant_id, amount, currency, status::text AS status,
+                provider::text AS provider,
                 authorized_amount, captured_amount, refunded_amount,
-                description, metadata, expires_at, created_at
+                description, metadata, expires_at, created_at, updated_at
         "#
     )
     .bind(payment_id)

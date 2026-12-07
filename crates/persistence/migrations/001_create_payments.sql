@@ -45,6 +45,7 @@ CREATE TABLE payments (
     expires_at         TIMESTAMPTZ NOT NULL,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    provider             gateway_provider NOT NULL DEFAULT 'stripe',
 
     CHECK (0 <= captured_amount AND captured_amount <= authorized_amount AND authorized_amount <= amount),
     CHECK (0 <= refunded_amount AND refunded_amount <= captured_amount)
@@ -55,7 +56,7 @@ CREATE INDEX payments_merchant_id_idx ON payments (merchant_id, id DESC);
 CREATE TABLE payment_attempts (
     id                   UUID PRIMARY KEY,
     payment_id           UUID NOT NULL REFERENCES payments(id),
-    provider             gateway_provider NOT NULL,
+    provider             gateway_provider NOT NULL DEFAULT 'stripe',
     operation            TEXT NOT NULL CHECK (operation IN ('authorize', 'capture', 'void', 'refund')),
     status               payment_attempt_status NOT NULL DEFAULT 'pending',
     provider_request_id  TEXT NOT NULL UNIQUE,   -- idempotency key we send to the provider
@@ -99,7 +100,7 @@ CREATE TABLE idempotency_keys (
     request_hash   TEXT NOT NULL,
     resource_type  TEXT NOT NULL CHECK (resource_type IN ('payment', 'refund' , 'cancel')),
     resource_id    UUID NOT NULL,
-    expires_at     TIMESTAMPTZ NOT NULL,
+    expires_at     TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '24 hours'),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (merchant_id, idemp_key)
 );

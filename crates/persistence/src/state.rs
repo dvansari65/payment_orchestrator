@@ -22,7 +22,7 @@ pub struct PaymentRow {
     pub merchant_id: Uuid,
     pub metadata: Option<Json<HashMap<String, String>>>,
     pub description: Option<String>,
-    pub gateway_provider: String,
+    pub provider: String,
     pub authorized_amount: i64,
     pub captured_amount: i64,
     pub refunded_amount: i64,
