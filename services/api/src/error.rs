@@ -96,7 +96,9 @@ impl From<CaptureError> for ApiError {
             CaptureError::Database(e) => ApiError::Database(e),
             CaptureError::IdempotencyKeyExpired => ApiError::Internal(value.to_string()),
             CaptureError::InvalidAmount => ApiError::BadRequest(value.to_string()),
-            CaptureError::InvalidRequestHash => ApiError::Unauthorized,
+            CaptureError::InvalidRequestHash => ApiError::Conflict(
+                "Idempotency-Key was already used with a different request".into(),
+            ),
             CaptureError::InvalidStatus(status) => ApiError::Conflict(status),
             CaptureError::NotFound => ApiError::NotFound,
             CaptureError::BadRequest { e } => ApiError::BadRequest(e)

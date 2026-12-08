@@ -52,7 +52,7 @@ pub async fn create_payment(
 
     let response = insert_payment(&pool, inputs).await?;
     let payment_row = PaymentResponse::try_from(response)?;
-    Ok((StatusCode::OK, Json(payment_row)))
+    Ok((StatusCode::ACCEPTED, Json(payment_row)))
 }
 
 pub async fn get_payment(

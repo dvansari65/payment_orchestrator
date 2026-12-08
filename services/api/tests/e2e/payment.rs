@@ -1,3 +1,5 @@
+use std::{collections::HashSet, sync::{Arc, Barrier}};
+
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
@@ -12,7 +14,7 @@ async fn create_payment_returns_202_and_persist_row() {
     let res = app
         .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
         .await;
-    assert_eq!(res.status(), 200);
+    assert_eq!(res.status(), 202);
 
     let body: Value = res.json().await.unwrap();
 
@@ -161,13 +163,13 @@ async fn create_payment_twice_with_same_idemp_key() {
     let res_1 = app
         .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
         .await;
-    assert_eq!(res_1.status(), 200);
+    assert_eq!(res_1.status(), 202);
     let body_1: Value = res_1.json().await.unwrap();
 
     let res_2 = app
         .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
         .await;
-    assert_eq!(res_2.status(), 200);
+    assert_eq!(res_2.status(), 202);
     let body_2: Value = res_2.json().await.unwrap();
 
     // Retry must return the exact same payment resource without creating duplicates
@@ -204,7 +206,7 @@ async fn create_payment_retry_with_different_body_rejects_mismatched_hash() {
         .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
         .await;
 
-    assert_eq!(res_1.status(), 200);
+    assert_eq!(res_1.status(), 202);
     let body_1: Value = res_1.json().await.unwrap();
 
     let mut different_payload = valid_payment();
@@ -216,9 +218,9 @@ async fn create_payment_retry_with_different_body_rejects_mismatched_hash() {
 
     // NOTE: error.rs currently maps CaptureError::InvalidRequestHash to 401 Unauthorized
     // (ideally 409 Conflict / 400 Bad Request for idempotency payload mismatch).
-    assert_eq!(res_2.status(), 401);
+    assert_eq!(res_2.status(), 409);
     let err_body: Value = res_2.json().await.unwrap();
-    assert_eq!(err_body["error"]["code"], "unauthorized_request");
+    assert_eq!(err_body["error"]["code"], "conflict");
 
     // Original payment must remain untouched and no second row created
     assert_eq!(app.payment_count().await, 1);
@@ -229,4 +231,89 @@ async fn create_payment_retry_with_different_body_rejects_mismatched_hash() {
         .await
         .unwrap();
     assert_eq!(persisted_amount, 10000);
+}
+
+async fn fire_concurrent(
+    app: &Arc<TestApp>,
+    idemp_key: &str,
+    bodies: Vec<serde_json::Value>,
+) -> Vec<(u16, String)> {
+    let barrier = Arc::new(Barrier::new(bodies.len()));
+    let handles: Vec<_> = bodies
+        .into_iter()
+        .map(|body| {
+            let app = app.clone();
+            let key = idemp_key.to_string();
+            let barrier = barrier.clone();
+            tokio::spawn(async move {
+                barrier.wait(); // everyone starts together
+                let res = app
+                    .post_payment(Some(&app.merchant_api_key), Some(&key), &body)
+                    .await;
+                let status = res.status().as_u16();
+                (status, res.text().await.unwrap())
+            })
+        })
+        .collect();
+
+    let mut out = Vec::new();
+    for h in handles {
+        out.push(h.await.unwrap());
+    }
+    out
+}
+
+
+async fn count(app: &TestApp, table: &str) -> i64 {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_same_key_same_body_creates_exactly_one_payment() {
+    let app = Arc::new(TestApp::spawn().await);
+    let rounds = 10; // repeat with fresh keys so a race has many chances to show up
+
+    for round in 0..rounds {
+        let key = Uuid::now_v7().to_string();
+        let results = fire_concurrent(&app, &key, vec![valid_payment(); 4]).await;
+
+        let mut ids = HashSet::new();
+        for (status, body) in &results {
+            assert_eq!(*status, 202, "round {round}: status {status}, body {body}");
+            let json: serde_json::Value = serde_json::from_str(body).unwrap();
+            ids.insert(json["id"].as_str().unwrap().to_string());
+        }
+        assert_eq!(ids.len(), 1, "round {round}: different payment ids: {ids:?}");
+    }
+
+    // one payment + one idempotency row + one outbox row per round, nothing extra
+    assert_eq!(count(&app, "payments").await, rounds);
+    assert_eq!(count(&app, "idempotency_keys").await, rounds);
+    assert_eq!(count(&app, "outbox").await, rounds);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_same_key_different_bodies_only_one_wins() {
+    let app = Arc::new(TestApp::spawn().await);
+    let key = Uuid::now_v7().to_string();
+    let bodies: Vec<_> = (1..=4)
+        .map(|i| json!({ "amount": 1000 * i, "currency": "INR" }))
+        .collect();
+
+    let results = fire_concurrent(&app, &key, bodies).await;
+
+    let winners = results.iter().filter(|(s, _)| *s == 202).count();
+    assert_eq!(winners, 1, "results: {results:?}");
+    for (status, body) in &results {
+        if *status != 202 {
+            assert!((400..500).contains(status), "expected 4xx, got {status}: {body}");
+        }
+    }
+    assert_eq!(count(&app, "payments").await, 1);
+    assert_eq!(count(&app, "idempotency_keys").await, 1);
+    assert_eq!(count(&app, "outbox").await, 1);
 }
