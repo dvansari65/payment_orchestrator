@@ -132,11 +132,12 @@ pub async fn find_payment(
     payment_id: &Uuid,
     merchant_id: &Uuid,
 ) -> Result<Option<PaymentRow>, sqlx::Error> {
+    println!("payment id :{:?} and merchant id :{:?}",payment_id,merchant_id);
     let payment = sqlx::query_as(
         r#"
-        SELECT id, merchant_id, amount, currency, status,
+        SELECT id, merchant_id, amount, currency, status::text AS status ,
                authorized_amount, captured_amount, refunded_amount,
-               description, metadata, expires_at, created_at
+               description, metadata, expires_at,updated_at, created_at,provider::text AS provider
         FROM payments
         WHERE id = $1 AND merchant_id = $2
         "#,

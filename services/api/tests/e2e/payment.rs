@@ -317,3 +317,30 @@ async fn concurrent_same_key_different_bodies_only_one_wins() {
     assert_eq!(count(&app, "idempotency_keys").await, 1);
     assert_eq!(count(&app, "outbox").await, 1);
 }
+
+
+
+// GET PAYMENT API tests
+#[tokio::test]
+async fn test_get_payment_for_invalid_id(){
+    let app = TestApp::spawn().await;
+    let idemp_key = Uuid::now_v7();
+     let merchant_key = app.merchant_api_key.clone();
+    let res = app
+        .post_payment(Some(&merchant_key), Some(&idemp_key.to_string()), &valid_payment())
+        .await;
+    assert_eq!(res.status(),202);
+    let created: serde_json::Value = res.json().await.unwrap();
+    let id = created["id"].as_str().unwrap();
+    println!("payment id:{:?}",id);
+    let get_payment_res = app
+        .get_payment(Some(&merchant_key), id)
+        .await;
+    assert_eq!(get_payment_res.status(),200);
+    let fetched: serde_json::Value = get_payment_res.json().await.unwrap();
+    assert_eq!(fetched["amount"],10000);
+    assert_eq!(id,fetched["id"]);
+    assert_eq!(fetched["currency"],"INR");
+    assert_eq!(fetched["status"],created["status"]);
+    assert_eq!(fetched["metadata"],created["metadata"])
+}

@@ -60,6 +60,7 @@ pub async fn get_payment(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<PaymentResponse>, ApiError> {
+    println!("request reached!");
     let payment = find_payment(&state.db, &id, &merchant.id)
         .await?
         .ok_or(ApiError::NotFound)?;

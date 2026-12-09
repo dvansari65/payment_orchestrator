@@ -15,6 +15,7 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn spawn() -> Self {
+        crate::helpers::init_tracing();
         dotenv::dotenv().ok();
         let base = std::env::var("TEST_DB_BASE_URL").expect(
             "TEST_DB_BASE_URL must be set in .env, e.g. postgres://user:pass@localhost:5432",
@@ -94,6 +95,19 @@ impl TestApp {
             req = req.header("Idempotency-Key", k);
         }
 
+        req.send().await.unwrap()
+    }
+    pub async fn get_payment(
+        &self,
+        api_key:Option<&str>,
+        id:&str
+    )-> reqwest::Response{
+        let mut req = self
+            .client
+            .get(format!("{}/api/v1/payments/{}",self.base_url,id));
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key)
+        }
         req.send().await.unwrap()
     }
 
