@@ -56,7 +56,7 @@ impl TryFrom<PaymentRow> for PaymentResponse {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListPaymentsQuery {
-    pub limit: Option<u32>,
+    pub limit: Option<i64>,
     pub cursor: Option<String>,
     pub status: Option<String>,
     #[serde(default, with = "time::serde::rfc3339::option")]

@@ -1,5 +1,9 @@
-use std::{collections::HashSet, sync::{Arc, Barrier}};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Barrier},
+};
 
+use reqwest::Response;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
@@ -12,7 +16,11 @@ async fn create_payment_returns_202_and_persist_row() {
     let idemp_key = Uuid::now_v7().to_string();
 
     let res = app
-        .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
+        .post_payment(
+            Some(&app.merchant_api_key),
+            Some(&idemp_key),
+            &valid_payment(),
+        )
         .await;
     assert_eq!(res.status(), 202);
 
@@ -39,8 +47,8 @@ async fn create_payment_returns_202_and_persist_row() {
     let created_at_str = body["created_at"]
         .as_str()
         .expect("created_at must be an RFC3339 string");
-    let parsed_created_at = OffsetDateTime::parse(created_at_str, &Rfc3339)
-        .expect("created_at must parse as RFC3339");
+    let parsed_created_at =
+        OffsetDateTime::parse(created_at_str, &Rfc3339).expect("created_at must parse as RFC3339");
     assert!(parsed_created_at <= OffsetDateTime::now_utc());
 
     // Internal DB-only fields should not leak in API response
@@ -100,13 +108,12 @@ async fn create_payment_returns_202_and_persist_row() {
     assert!(db_expires_at > db_created_at);
 
     // 3. Verify atomic outbox + idempotency side-effects
-    let (outbox_action, outbox_status): (String, String) = sqlx::query_as(
-        "SELECT action, status FROM outbox WHERE payment_id = $1",
-    )
-    .bind(payment_id)
-    .fetch_one(&app.db)
-    .await
-    .expect("outbox authorize job must be enqueued");
+    let (outbox_action, outbox_status): (String, String) =
+        sqlx::query_as("SELECT action, status FROM outbox WHERE payment_id = $1")
+            .bind(payment_id)
+            .fetch_one(&app.db)
+            .await
+            .expect("outbox authorize job must be enqueued");
     assert_eq!(outbox_action, "authorize");
     assert_eq!(outbox_status, "pending");
 
@@ -161,13 +168,21 @@ async fn create_payment_twice_with_same_idemp_key() {
     let idemp_key = Uuid::now_v7().to_string();
 
     let res_1 = app
-        .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
+        .post_payment(
+            Some(&app.merchant_api_key),
+            Some(&idemp_key),
+            &valid_payment(),
+        )
         .await;
     assert_eq!(res_1.status(), 202);
     let body_1: Value = res_1.json().await.unwrap();
 
     let res_2 = app
-        .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
+        .post_payment(
+            Some(&app.merchant_api_key),
+            Some(&idemp_key),
+            &valid_payment(),
+        )
         .await;
     assert_eq!(res_2.status(), 202);
     let body_2: Value = res_2.json().await.unwrap();
@@ -188,12 +203,11 @@ async fn create_payment_twice_with_same_idemp_key() {
     let payment_id = Uuid::parse_str(body_1["id"].as_str().unwrap()).unwrap();
     assert_eq!(app.payment_count().await, 1);
 
-    let outbox_count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE payment_id = $1")
-            .bind(payment_id)
-            .fetch_one(&app.db)
-            .await
-            .unwrap();
+    let outbox_count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE payment_id = $1")
+        .bind(payment_id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
     assert_eq!(outbox_count, 1);
 }
 
@@ -203,7 +217,11 @@ async fn create_payment_retry_with_different_body_rejects_mismatched_hash() {
     let idemp_key = Uuid::now_v7().to_string();
 
     let res_1 = app
-        .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &valid_payment())
+        .post_payment(
+            Some(&app.merchant_api_key),
+            Some(&idemp_key),
+            &valid_payment(),
+        )
         .await;
 
     assert_eq!(res_1.status(), 202);
@@ -213,7 +231,11 @@ async fn create_payment_retry_with_different_body_rejects_mismatched_hash() {
     different_payload["amount"] = json!(25000);
 
     let res_2 = app
-        .post_payment(Some(&app.merchant_api_key), Some(&idemp_key), &different_payload)
+        .post_payment(
+            Some(&app.merchant_api_key),
+            Some(&idemp_key),
+            &different_payload,
+        )
         .await;
 
     // NOTE: error.rs currently maps CaptureError::InvalidRequestHash to 401 Unauthorized
@@ -263,14 +285,12 @@ async fn fire_concurrent(
     out
 }
 
-
 async fn count(app: &TestApp, table: &str) -> i64 {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
         .fetch_one(&app.db)
         .await
         .unwrap()
 }
-
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_same_key_same_body_creates_exactly_one_payment() {
@@ -287,7 +307,11 @@ async fn concurrent_same_key_same_body_creates_exactly_one_payment() {
             let json: serde_json::Value = serde_json::from_str(body).unwrap();
             ids.insert(json["id"].as_str().unwrap().to_string());
         }
-        assert_eq!(ids.len(), 1, "round {round}: different payment ids: {ids:?}");
+        assert_eq!(
+            ids.len(),
+            1,
+            "round {round}: different payment ids: {ids:?}"
+        );
     }
 
     // one payment + one idempotency row + one outbox row per round, nothing extra
@@ -310,7 +334,10 @@ async fn concurrent_same_key_different_bodies_only_one_wins() {
     assert_eq!(winners, 1, "results: {results:?}");
     for (status, body) in &results {
         if *status != 202 {
-            assert!((400..500).contains(status), "expected 4xx, got {status}: {body}");
+            assert!(
+                (400..500).contains(status),
+                "expected 4xx, got {status}: {body}"
+            );
         }
     }
     assert_eq!(count(&app, "payments").await, 1);
@@ -318,29 +345,71 @@ async fn concurrent_same_key_different_bodies_only_one_wins() {
     assert_eq!(count(&app, "outbox").await, 1);
 }
 
-
-
 // GET PAYMENT API tests
 #[tokio::test]
-async fn test_get_payment_for_invalid_id(){
+async fn test_get_payment_for_invalid_id() {
     let app = TestApp::spawn().await;
     let idemp_key = Uuid::now_v7();
-     let merchant_key = app.merchant_api_key.clone();
+    let merchant_key = app.merchant_api_key.clone();
     let res = app
-        .post_payment(Some(&merchant_key), Some(&idemp_key.to_string()), &valid_payment())
+        .post_payment(
+            Some(&merchant_key),
+            Some(&idemp_key.to_string()),
+            &valid_payment(),
+        )
         .await;
-    assert_eq!(res.status(),202);
+    assert_eq!(res.status(), 202);
     let created: serde_json::Value = res.json().await.unwrap();
     let id = created["id"].as_str().unwrap();
-    println!("payment id:{:?}",id);
-    let get_payment_res = app
-        .get_payment(Some(&merchant_key), id)
-        .await;
-    assert_eq!(get_payment_res.status(),200);
+    println!("payment id:{:?}", id);
+    let get_payment_res = app.get_payment(Some(&merchant_key), id).await;
+    assert_eq!(get_payment_res.status(), 200);
     let fetched: serde_json::Value = get_payment_res.json().await.unwrap();
-    assert_eq!(fetched["amount"],10000);
-    assert_eq!(id,fetched["id"]);
-    assert_eq!(fetched["currency"],"INR");
-    assert_eq!(fetched["status"],created["status"]);
-    assert_eq!(fetched["metadata"],created["metadata"])
+    assert_eq!(fetched["amount"], 10000);
+    assert_eq!(id, fetched["id"]);
+    assert_eq!(fetched["currency"], "INR");
+    assert_eq!(fetched["status"], created["status"]);
+    assert_eq!(fetched["metadata"], created["metadata"])
+}
+
+#[tokio::test]
+async fn test_payment_list() {
+    let app = TestApp::spawn().await;
+    for _ in 0..25 {
+        let idemp_key = Uuid::now_v7().to_string();
+        app.post_payment(
+            Some(&app.merchant_api_key),
+            Some(&idemp_key),
+            &valid_payment(),
+        )
+        .await;
+    }
+    let payment_list_res = app
+        .get_payment_lists(Some(&app.merchant_api_key), Some(10), None, None, None)
+        .await;
+    assert_eq!(payment_list_res.status(), 200);
+    let result: serde_json::Value = payment_list_res.json().await.unwrap();
+    let payments = result["data"].as_array().expect("expecting an array");
+    let has_more = result["has_more"].as_bool().expect("expecting bool");
+
+    assert_eq!(10, payments.len());
+    assert_eq!(true, has_more);
+    let next_cursor = result["next_cursor"].as_str().expect("expecting cursor");
+
+    let paymet_list_res_2 = app
+        .get_payment_lists(
+            Some(&app.merchant_api_key),
+            Some(15),
+            Some(next_cursor),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(paymet_list_res_2.status(), 200);
+    let result_2: serde_json::Value = paymet_list_res_2.json().await.unwrap();
+    let data = result_2["data"].as_array().expect("expecting array");
+
+    let is_data_available = result_2["has_more"].as_bool().expect("expecting bool");
+    assert_eq!(data.len(), 15);
+    assert_eq!(false, is_data_available);
 }

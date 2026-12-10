@@ -156,15 +156,15 @@ pub async fn list_payments(
 ) -> Result<PaymentPage, sqlx::Error> {
     let mut payment_list = sqlx::query_as(
         r#"
-            SELECT id, merchant_id, amount, currency, status,
+            SELECT id, merchant_id, amount, currency, status::text AS status,
                authorized_amount, captured_amount, refunded_amount,
-               description, metadata, expires_at, created_at
+               description, metadata, expires_at, created_at, provider::text AS provider, updated_at
             FROM payments
             WHERE merchant_id = $1
-                AND ($2::uuid IS NULL OR id < $2)
-                AND ($3::payment_status IS NULL OR status = $3::payment_status)
+                AND ($2::uuid        IS NULL OR id < $2)
+                AND ($3::text        IS NULL OR status::text = $3)
                 AND ($4::timestamptz IS NULL OR created_at >= $4)
-                AND ($5::timestamptz) IS NULL OR created_at < $5)  
+                AND ($5::timestamptz IS NULL OR created_at < $5)
             ORDER BY id DESC
             LIMIT $6
         "#,

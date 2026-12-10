@@ -2,6 +2,7 @@ use api::{error::ApiError, router::create_router, state::AppState};
 use persistence::db::connect_db;
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, PgPool};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
@@ -9,7 +10,7 @@ pub struct TestApp {
     pub base_url: String,
     pub db: PgPool,
     pub client: reqwest::Client,
-    pub merchant_id:Uuid,
+    pub merchant_id: Uuid,
     pub merchant_api_key: String,
 }
 
@@ -55,15 +56,17 @@ impl TestApp {
             .await
             .unwrap();
 
-        sqlx::query("INSERT INTO api_keys (id,merchant_id, key_hash,key_prefix) VALUES ($1, $2,$3,$4)")
-            .bind(Uuid::now_v7())
-            .bind(merchant_id)
-            .bind(&key_hash)
-            .bind(&merchant_api_key[..8])
-            .execute(&db)
-            .await
-            .unwrap();
-        
+        sqlx::query(
+            "INSERT INTO api_keys (id,merchant_id, key_hash,key_prefix) VALUES ($1, $2,$3,$4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(merchant_id)
+        .bind(&key_hash)
+        .bind(&merchant_api_key[..8])
+        .execute(&db)
+        .await
+        .unwrap();
+
         let app = create_router(AppState::new(db.clone()));
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
@@ -74,7 +77,7 @@ impl TestApp {
             db,
             client: reqwest::Client::new(),
             merchant_id,
-            merchant_api_key:merchant_api_key,
+            merchant_api_key: merchant_api_key,
         }
     }
 
@@ -97,14 +100,42 @@ impl TestApp {
 
         req.send().await.unwrap()
     }
-    pub async fn get_payment(
-        &self,
-        api_key:Option<&str>,
-        id:&str
-    )-> reqwest::Response{
+    pub async fn get_payment(&self, api_key: Option<&str>, id: &str) -> reqwest::Response {
         let mut req = self
             .client
-            .get(format!("{}/api/v1/payments/{}",self.base_url,id));
+            .get(format!("{}/api/v1/payments/{}", self.base_url, id));
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key)
+        }
+        req.send().await.unwrap()
+    }
+    pub async fn get_payment_lists(
+        &self,
+        api_key: Option<&str>,
+        limit: Option<i64>,
+        cursor: Option<&str>,
+        created_gte: Option<OffsetDateTime>,
+        created_lt: Option<OffsetDateTime>,
+    )-> reqwest::Response {
+        let mut params:Vec<(&str,String)> = Vec::new();
+        if let Some(limit) = limit {
+            params.push(("limit",limit.to_string()));
+        }
+        if let Some(c) = cursor {
+            params.push(("cursor",c.to_string()));
+        }
+        if let Some(g) = created_gte {
+            params.push(("created_gte",g.format(&Rfc3339).unwrap()));
+        }
+        if let Some(l) = created_lt {
+            params.push(("created_lt",l.format(&Rfc3339).unwrap()));
+        }
+        let mut req: reqwest::RequestBuilder = self.client.get(format!(
+            "{}/api/v1/payments",
+            self.base_url
+        ))
+        .query(&params);
+
         if let Some(key) = api_key {
             req = req.bearer_auth(key)
         }
