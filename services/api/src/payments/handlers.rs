@@ -131,3 +131,11 @@ pub async fn cancel_payment_handler(
     cancel_payment(&state.db, inputs).await?;
     Ok(())
 }
+
+pub async fn get_authorized_payment(
+    merchant: AuthMerchant,
+    State(state): State<AppState>,
+    Path(id):Path<Uuid>
+){
+    
+}

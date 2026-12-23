@@ -1,8 +1,6 @@
 use crate::{
-    db::DbPool,
-    state::{
-        CancelPaymemt, CaptureError, New, NewPayment, PaymentListFilter, PaymentPage, PaymentRow,
-        RefundError, RefundRow, RefundablePayment, ResourceType,
+    db::DbPool, state::{
+        CancelPaymemt, CaptureError, CapturedPayment, New, NewPayment, PaymentListFilter, PaymentPage, PaymentRow, RefundError, RefundRow, RefundablePayment, ResourceType,
     },
 };
 use common::state::PaymentStatus;
@@ -196,7 +194,7 @@ pub async fn find_authorized_payment_to_capture(
 
     let payment = sqlx::query_as::<_, PaymentRow>(
         r#"
-            SELECT id, merchant_id, amount, currency, status,
+            SELECT id, merchant_id, amount, currency, status::text AS status,
                authorized_amount, captured_amount, refunded_amount,
                description, metadata, expires_at, created_at
             FROM payments
@@ -234,6 +232,7 @@ pub async fn find_authorized_payment_to_capture(
     Ok(payment)
 }
 
+// NOTE: research why we need request hash during canceling the payment
 pub async fn cancel_payment(
     pool: &DbPool,
     cancel_payment_input: CancelPaymemt<'_>,
@@ -464,4 +463,26 @@ pub async fn queue_refund(new: &New<'_>, pool: &DbPool) -> Result<RefundRow, Ref
     }
     tx.commit().await?;
     Ok(refund)
+}
+
+// get captured payment
+pub async fn captured_payment(input_data:&CapturedPayment,pool:&DbPool)-> Result<PaymentRow,CaptureError>{
+    let mut tx = pool.begin().await?;
+    let authorized_payment = sqlx::query_as::<_,PaymentRow>(
+        r#"
+            SELECT id, merchant_id, amount, currency, status::text AS status,
+               authorized_amount, captured_amount, refunded_amount,
+               description, metadata, expires_at, created_at
+            FROM payments
+            WHERE id = $1 AND merchant_id = $2 AND status = 'authorized'
+        "#
+    )
+    .bind(&input_data.payment_id)
+    .bind(&input_data.merchant_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(CaptureError::NotFound)?;
+
+    tx.commit().await?;
+    Ok(authorized_payment)
 }

@@ -125,6 +125,12 @@ pub enum ResourceType {
     Cancel,
 }
 
+#[derive(Debug, sqlx::FromRow)]
+pub struct CapturedPayment {
+    pub merchant_id:Uuid,
+    pub payment_id:Uuid
+}
+
 impl TryFrom<String> for ResourceType {
     type Error = CaptureError;
     fn try_from(value: String) -> Result<Self, Self::Error> {
