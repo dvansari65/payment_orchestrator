@@ -4,8 +4,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use persistence::{
-    payment::{cancel_payment, find_payment, insert_payment, list_payments, queue_refund},
-    state::{CancelPaymemt, New, NewPayment, PaymentListFilter},
+    payment::{cancel_payment, captured_payment, find_payment, insert_payment, list_payments, queue_refund}, state::{CancelPaymemt, CapturedPayment, New, NewPayment, PaymentListFilter},
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -136,6 +135,11 @@ pub async fn get_authorized_payment(
     merchant: AuthMerchant,
     State(state): State<AppState>,
     Path(id):Path<Uuid>
-){
-    
+)-> Result<Json<PaymentResponse>,ApiError>{
+    let input_data = CapturedPayment {
+        merchant_id:merchant.id,
+        payment_id:id
+    };
+    let payment = captured_payment(input_data, &state.db).await?;
+    Ok(Json(PaymentResponse::try_from(payment)?))
 }

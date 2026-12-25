@@ -20,4 +20,5 @@ pub fn routes() -> Router<AppState> {
             post(handlers::cancel_payment_handler),
         )
         .route("/lists", post(handlers::get_payment_list))
+        .route("/{id}/capture", get(handlers::get_authorized_payment))
 }

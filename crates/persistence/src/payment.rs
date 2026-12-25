@@ -466,7 +466,7 @@ pub async fn queue_refund(new: &New<'_>, pool: &DbPool) -> Result<RefundRow, Ref
 }
 
 // get captured payment
-pub async fn captured_payment(input_data:&CapturedPayment,pool:&DbPool)-> Result<PaymentRow,CaptureError>{
+pub async fn captured_payment(input_data:CapturedPayment,pool:&DbPool)-> Result<PaymentRow,CaptureError>{
     let mut tx = pool.begin().await?;
     let authorized_payment = sqlx::query_as::<_,PaymentRow>(
         r#"
